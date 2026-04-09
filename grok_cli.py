@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Grok CLI - Versão com comandos slash e loop robusto
-Projeto comunitário - Feito do zero
+Grok CLI - Versão estável com /c (command)
 """
 
 import os
 import sys
+import subprocess
 import argparse
 from getpass import getpass
 
@@ -18,7 +18,6 @@ except ImportError:
 
 
 def get_api_key():
-    """Obtém a API key de forma segura"""
     api_key = os.getenv("XAI_API_KEY")
     if not api_key:
         print("🔑 XAI_API_KEY não encontrada.")
@@ -29,94 +28,101 @@ def get_api_key():
     return api_key
 
 
-def print_help():
-    """Mostra os comandos disponíveis"""
-    print("\n📋 Comandos disponíveis:")
-    print("   /quit  ou /exit  → Sai da aplicação")
-    print("   /clear          → Limpa o histórico da conversa")
-    print("   /help           → Mostra esta ajuda")
-    print("   (qualquer outra coisa é enviada para o Grok)\n")
+def run_shell(command: str) -> str:
+    """Executa comando shell com melhor tratamento."""
+    try:
+        current_dir = os.getcwd()
+        print(f"📂 Diretório: {current_dir}")
+
+        result = subprocess.run(
+            command, 
+            shell=True, 
+            capture_output=True, 
+            text=True, 
+            timeout=30, 
+            cwd=current_dir
+        )
+        
+        output = result.stdout.strip()
+        error = result.stderr.strip()
+
+        if result.returncode != 0:
+            return f"❌ Erro (código {result.returncode}):\n{error or output or 'Sem saída'}"
+        
+        return output if output else "✅ Comando executado com sucesso (sem saída)."
+    
+    except subprocess.TimeoutExpired:
+        return "❌ Timeout: comando demorou mais de 30 segundos."
+    except Exception as e:
+        return f"❌ Erro ao executar comando: {e}"
 
 
 def main():
     api_key = get_api_key()
     client = Client(api_key=api_key)
 
-    parser = argparse.ArgumentParser(description="Grok CLI - Com comandos slash")
-    parser.add_argument("prompt", nargs="?", help="Mensagem para o Grok (modo one-shot)")
-    parser.add_argument("--model", default="grok-4", help="Modelo a usar (ex: grok-4)")
+    parser = argparse.ArgumentParser(description="Grok CLI")
+    parser.add_argument("--model", default="grok-4", help="Modelo")
     args = parser.parse_args()
 
-    # Configura o chat
     chat = client.chat.create(model=args.model)
-    chat.append(system("Você é o Grok, criado pela xAI. Seja útil, verdadeiro e com bom humor."))
+    chat.append(system("Você é o Grok, útil, direto e com bom humor."))
 
-    if args.prompt:
-        # Modo one-shot (não muda)
-        chat.append(user(args.prompt))
-        print("\n🤖 Grok está pensando...\n")
-        print("🤖 Grok: ", end="", flush=True)
-        for response, chunk in chat.stream():
-            if chunk.content:
-                print(chunk.content, end="", flush=True)
-        print("\n")
-        chat.append(response)
-        return  # sai depois do one-shot
-
-    # ====================== MODO INTERATIVO ======================
-    print("🚀 Grok CLI iniciado! Digite /help para ver os comandos.")
-    print("   (Use /quit para sair)\n")
+    print("🚀 Grok CLI - Versão estável")
+    print("   Comandos especiais:")
+    print("     /quit          → sair")
+    print("     /clear         → limpar histórico")
+    print("     /c <comando>   → executar no terminal (ex: /c ls -la)")
+    print("     /help          → esta ajuda\n")
 
     while True:
         try:
             user_input = input("👤 Você: ").strip()
-
-            # ====================== COMANDOS SLASH ======================
-            if user_input.startswith("/"):
-                cmd = user_input.lower()
-                if cmd in ["/quit", "/exit"]:
-                    print("👋 Até a próxima! Saindo da aplicação...")
-                    break
-                elif cmd == "/clear":
-                    chat = client.chat.create(model=args.model)  # recria o chat limpo
-                    chat.append(system("Você é o Grok, criado pela xAI. Seja útil, verdadeiro e com bom humor."))
-                    print("🧹 Histórico da conversa foi limpo!\n")
-                    continue
-                elif cmd == "/help":
-                    print_help()
-                    continue
-                else:
-                    print("❌ Comando desconhecido. Digite /help para ver os disponíveis.\n")
-                    continue
-
-            # ====================== COMANDO NORMAL (envia para Grok) ======================
             if not user_input:
                 continue
 
-            # Aceita também os comandos antigos sem barra (compatibilidade)
-            if user_input.lower() in ["quit", "exit", "sair"]:
-                print("👋 Até a próxima! Saindo da aplicação...")
-                break
+            if user_input.startswith("/"):
+                parts = user_input.split(maxsplit=1)
+                cmd = parts[0].lower()
 
+                if cmd in ["/quit", "/exit"]:
+                    print("👋 Saindo...")
+                    break
+                elif cmd == "/clear":
+                    chat = client.chat.create(model=args.model)
+                    chat.append(system("Você é o Grok..."))
+                    print("🧹 Histórico limpo!\n")
+                    continue
+                elif cmd == "/help":
+                    print("\nUse /c <comando> para executar comandos no terminal.\n")
+                    continue
+                elif cmd == "/c":
+                    if len(parts) < 2:
+                        print("❌ Use: /c <comando>\nExemplo: /c ls -la\n")
+                        continue
+                    
+                    shell_cmd = parts[1]
+                    print(f"🔧 Executando: {shell_cmd}")
+                    result = run_shell(shell_cmd)
+                    print(result)
+                    print()   # linha em branco
+                    continue
+
+            # Modo conversa normal
             chat.append(user(user_input))
             print("🤖 Grok: ", end="", flush=True)
-
-            # Streaming da resposta
-            for response, chunk in chat.stream():
+            for resp, chunk in chat.stream():
                 if chunk.content:
                     print(chunk.content, end="", flush=True)
             print("\n")
-
-            # Adiciona a resposta completa ao histórico
-            chat.append(response)
+            chat.append(resp)
 
         except KeyboardInterrupt:
-            print("\n\n👋 Interrompido pelo usuário. Use /quit para sair corretamente.")
-            continue  # não sai do loop
+            print("\n\n👋 Use /quit para sair corretamente.")
+            continue
         except Exception as e:
-            print(f"\n❌ Erro inesperado: {e}")
-            print("   A aplicação continua rodando. Tente novamente.\n")
-            continue  # mantém o loop vivo
+            print(f"\n❌ Erro: {e}\n")
+            continue
 
 
 if __name__ == "__main__":
